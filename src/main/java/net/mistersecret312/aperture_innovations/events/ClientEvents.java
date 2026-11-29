@@ -1,6 +1,7 @@
 package net.mistersecret312.aperture_innovations.events;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.datafixers.util.Pair;
 import com.mojang.math.Axis;
 import dev.ryanhcode.sable.companion.ClientSubLevelAccess;
@@ -35,6 +36,8 @@ import net.mistersecret312.aperture_innovations.network.ServerboundPickUpEntityP
 import net.mistersecret312.aperture_innovations.network.ServerboundResetPortalLinkPacket;
 import net.mistersecret312.aperture_innovations.data.portal.ClientPortalLink;
 import net.mistersecret312.aperture_innovations.utilities.ClientPortalUtilities;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZone;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZones;
 import net.mistersecret312.aperture_innovations.utilities.PortalUtilities;
 import net.mistersecret312.aperture_innovations.sounds.PortalSoundWrapper;
 import net.neoforged.api.distmarker.Dist;
@@ -44,6 +47,7 @@ import net.neoforged.neoforge.client.event.*;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -57,6 +61,9 @@ public class ClientEvents
 		MultiBufferSource.BufferSource buffer = Minecraft.getInstance().renderBuffers().bufferSource();
 		Camera camera = event.getCamera();
 		PoseStack poseStack = event.getPoseStack();
+
+		if(event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS)
+			renderCollisionBoxes(event.getPartialTick().getGameTimeDeltaPartialTick(false), camera.getPosition(), poseStack);
 
 		if(event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES)
 		{
@@ -134,6 +141,49 @@ public class ClientEvents
 				poseStack.popPose();
 			}
 		}
+	}
+
+	public static void renderCollisionBoxes(float partialTick, Vec3 camPos, PoseStack poseStack)
+	{
+		List<CollisionZone> zones = CollisionZones.all();
+		if (zones.isEmpty())
+			return;
+
+		MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+		VertexConsumer lineConsumer = buffers.getBuffer(RenderType.lines());
+
+		poseStack.pushPose();
+		poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
+
+		for(CollisionZone zone : zones)
+		{
+			AABB lerped = zone.lerpedBox(partialTick);
+
+			float r, g, b;
+			if(!zone.affectCollision())
+			{
+				r = 0.2f;
+				g = 1.0f;
+				b = 0.4f;
+			}
+			else if(zone.solid())
+			{
+				r = 0.2f;
+				g = 0.85f;
+				b = 1.0f;
+			}
+			else
+			{
+				r = 1.0f;
+				g = 0.85f;
+				b = 0.2f;
+			}
+
+			LevelRenderer.renderLineBox(poseStack, lineConsumer, lerped, r, g, b, 0.85f);
+		}
+
+		poseStack.popPose();
+		buffers.endBatch(RenderType.lines());
 	}
 
 	@SubscribeEvent

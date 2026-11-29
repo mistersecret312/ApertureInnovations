@@ -35,9 +35,11 @@ import net.mistersecret312.aperture_innovations.items.LongFallBootsItem;
 import net.mistersecret312.aperture_innovations.items.PortalGunItem;
 import net.mistersecret312.aperture_innovations.neo_events.AntlineActivateEvent;
 import net.mistersecret312.aperture_innovations.network.*;
-import net.mistersecret312.aperture_innovations.data.portal.Portal;
 import net.mistersecret312.aperture_innovations.data.portal.PortalLink;
 import net.mistersecret312.aperture_innovations.data.PortalLinkData;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZone;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZones;
+import net.mistersecret312.aperture_innovations.data.collision_zone.OscillatingZoneExample;
 import net.mistersecret312.aperture_innovations.utilities.PortalUtilities;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -59,10 +61,15 @@ import java.util.*;
 @EventBusSubscriber(modid = ApertureInnovations.MODID, bus = EventBusSubscriber.Bus.GAME)
 public class CommonEvents
 {
+	public static OscillatingZoneExample example = new OscillatingZoneExample(new AABB(BlockPos.ZERO).inflate(2));
+
 	@SubscribeEvent
 	public static void levelTick(LevelTickEvent.Pre event)
 	{
 		Level level = event.getLevel();
+
+		List<CollisionZone> zones = CollisionZones.all();
+		example.tick();
 		if(level instanceof ServerLevel)
 		{
 			PortalLinkData data = PortalLinkData.get(level);
@@ -111,6 +118,51 @@ public class CommonEvents
 		}
 	}
 
+	@SubscribeEvent
+	public static void onLevelTickPost(LevelTickEvent.Post event)
+	{
+		Level level = event.getLevel();
+		List<CollisionZone> zones = CollisionZones.all();
+		if (zones.isEmpty())
+			return;
+
+		for(CollisionZone zone : zones)
+		{
+			if(!zone.affectCollision() || !zone.solid())
+				continue;
+
+			AABB prev = zone.prevBox();
+			AABB curr = zone.box();
+			double dy = curr.maxY - prev.maxY;
+			if(dy <= 0)
+				continue;
+
+			AABB riderQuery = new AABB(Math.min(prev.minX, curr.minX), prev.maxY - 0.15, Math.min(prev.minZ, curr.minZ),
+					Math.max(prev.maxX, curr.maxX), curr.maxY + 0.05, Math.max(prev.maxZ, curr.maxZ));
+
+			List<Entity> candidates = level.getEntities(null, riderQuery);
+			for(Entity entity : candidates)
+			{
+				if(entity.noPhysics)
+					continue;
+
+				AABB eBox = entity.getBoundingBox();
+				boolean riding = eBox.minY >= prev.maxY - 0.15 && eBox.minY <= curr.maxY + 0.05 && eBox.maxY > prev.maxY;
+
+				if(riding)
+				{
+					double targetY = curr.maxY + (entity.getY() - eBox.minY);
+					entity.setPos(entity.getX(), targetY, entity.getZ());
+					entity.setOnGround(true);
+					entity.fallDistance = 0.0f;
+
+					Vec3 vel = entity.getDeltaMovement();
+					if(vel.y < 0.0)
+						entity.setDeltaMovement(vel.x, 0.0, vel.z);
+				}
+			}
+		}
+	}
 
 	@SubscribeEvent
 	public static void playerJoin(PlayerEvent.PlayerLoggedInEvent event)

@@ -1,24 +1,19 @@
 package net.mistersecret312.aperture_innovations.mixin;
 
-import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.mistersecret312.aperture_innovations.capabilities.ApertureCapability;
 import net.mistersecret312.aperture_innovations.data.portal.Portal;
 import net.mistersecret312.aperture_innovations.data.portal.PortalLink;
-import net.mistersecret312.aperture_innovations.entities.CubeEntity;
 import net.mistersecret312.aperture_innovations.init.AttachmentTypeInit;
-import net.mistersecret312.aperture_innovations.init.EntityInit;
-import net.mistersecret312.aperture_innovations.init.ItemInit;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZone;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZones;
 import net.mistersecret312.aperture_innovations.utilities.CoordUtil;
 import net.mistersecret312.aperture_innovations.utilities.PortalUtilities;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.List;
 import java.util.UUID;
 
 @Mixin(Entity.class)
@@ -38,6 +34,9 @@ public abstract class EntityMixin
 
 	@Shadow public abstract Vec3 getDeltaMovement();
 
+	@Shadow public abstract AABB getBoundingBox();
+
+	@Shadow private Level level;
 	@Unique
 	public boolean isHandlingPortalMove = false;
 
@@ -45,37 +44,98 @@ public abstract class EntityMixin
 	public void noSuffocation(CallbackInfoReturnable<Boolean> cir)
 	{
 		Entity entity = (Entity) (Object) this;
+		AABB entityBox = entity.getBoundingBox();
 
 		Pair<UUID, Boolean> pair = PortalUtilities.getClosestPortal(entity);
 		UUID id = pair.getFirst();
 		boolean isPrimary = pair.getSecond();
-		if(id == null)
+		if (id != null)
+		{
+			Vec3 portalPos = PortalUtilities.getPortalPos(entity.level(), id, isPrimary);
+			Vec2 portalRot = PortalUtilities.getPortalRotation(entity.level(), id, isPrimary);
+
+			AABB box = PortalUtilities.getPortalBoundingBox(portalPos, portalRot.x, portalRot.y);
+			if (box.intersects(entityBox))
+				cir.setReturnValue(false);
+		}
+
+		if (entity.noPhysics)
 			return;
 
-		Vec3 portalPos = PortalUtilities.getPortalPos(entity.level(), id, isPrimary);
-		Vec2 portalRot = PortalUtilities.getPortalRotation(entity.level(), id, isPrimary);
 
-		AABB box = PortalUtilities.getPortalBoundingBox(portalPos, portalRot.x, portalRot.y);
-		if(box.intersects(entity.getBoundingBox()))
-			cir.setReturnValue(false);
+		List<CollisionZone> zones = CollisionZones.all();
+		if (!zones.isEmpty())
+		{
+			for (int i = 0, n = zones.size(); i < n; i++)
+			{
+				CollisionZone zone = zones.get(i);
+				if(!zone.affectCollision())
+					continue;
+
+				if (zone.box().intersects(entityBox))
+				{
+					cir.setReturnValue(zone.suffocates());
+					return;
+				}
+			}
+		}
 	}
 
-	@ModifyExpressionValue(method = "move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V",
-			at = @At(
-					value = "INVOKE",
-					target = "Lnet/minecraft/world/entity/Entity;getBlockSpeedFactor()F"
-			)
-	)
-	private float modifyFrictionValue(float original)
+	@Inject(method = "move", at = @At("HEAD"))
+	private void onMoveTriggerZones(MoverType type, Vec3 movement, CallbackInfo ci)
 	{
-		Entity entity = (Entity) (Object) this;
-//		if(entity instanceof CubeEntity && !entity.onGround())
-//			return 0.98f;
+		if (this.level == null || this.level.isClientSide())
+			return;
 
-		return original;
+		List<CollisionZone> zones = CollisionZones.all();
+		if (zones.isEmpty())
+			return;
+
+		AABB startBox = this.getBoundingBox();
+		AABB sweptBox = movement.lengthSqr() == 0.0
+								? startBox
+								: startBox.minmax(startBox.move(movement));
+
+		Entity self = (Entity) (Object) this;
+		for(CollisionZone zone : zones)
+		{
+			if(zone.trigger() != null && sweptBox.intersects(zone.box()))
+				zone.trigger().accept(self, zone);
+		}
 	}
 
-	@Inject(method = "move", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "moveTowardsClosestSpace", at = @At("HEAD"))
+	private void pushOutOfCollisionZones(double x, double y, double z, CallbackInfo ci)
+	{
+		Entity self = (Entity) (Object) this;
+		if (self.noPhysics)
+			return;
+
+		List<CollisionZone> zones = CollisionZones.all();
+		if (zones.isEmpty())
+			return;
+
+		AABB box = self.getBoundingBox();
+		for(CollisionZone zone : zones)
+		{
+			if(!zone.affectCollision() || !zone.solid())
+				continue;
+
+			if(zone.box().intersects(box))
+			{
+				AABB zBox = zone.box();
+				double dx = (box.getCenter().x < zBox.getCenter().x) ? (zBox.minX - box.maxX) : (zBox.maxX - box.minX);
+				double dz = (box.getCenter().z < zBox.getCenter().z) ? (zBox.minZ - box.maxZ) : (zBox.maxZ - box.minZ);
+
+				if(Math.abs(dx) < Math.abs(dz))
+					self.setPos(self.getX() + dx, self.getY(), self.getZ());
+				else self.setPos(self.getX(), self.getY(), self.getZ() + dz);
+				box = self.getBoundingBox();
+			}
+		}
+	}
+
+	@Inject(method = "move", at = @At("HEAD"), cancellable = true, order = 1100)
 	private void tryingBetteR(MoverType type, Vec3 movement, CallbackInfo ci)
 	{
 		Entity entity = (Entity) (Object) this;
