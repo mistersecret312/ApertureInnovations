@@ -4,6 +4,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -25,6 +26,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -36,6 +38,8 @@ import net.mistersecret312.aperture_innovations.client.renderer.item.PortalGunRe
 import net.mistersecret312.aperture_innovations.client.resourcepack.ClientPortalGunVariant;
 import net.mistersecret312.aperture_innovations.client.resourcepack.ClientPortalGunVariants;
 import net.mistersecret312.aperture_innovations.config.PortalGunConfig;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZone;
+import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZones;
 import net.mistersecret312.aperture_innovations.data_components.PortalGunPiercingComponent;
 import net.mistersecret312.aperture_innovations.datapack.PortalGunVariant;
 import net.mistersecret312.aperture_innovations.init.*;
@@ -61,10 +65,7 @@ import software.bernie.geckolib.animation.*;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
 import java.awt.Color;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.Consumer;
 
 public class PortalGunItem extends Item implements GeoItem, IItemConfiguration
@@ -327,34 +328,88 @@ public class PortalGunItem extends Item implements GeoItem, IItemConfiguration
 		return PortalGunConfig.portal_gun_uses_energy.get() ? 10000L : 0L;
 	}
 
-	public static BlockHitResult rayTrace(Level level, Player player, double range) {
+	public static BlockHitResult rayTrace(Level level, Player player, double range)
+	{
 		float xRot = player.getXRot();
 		float yRot = player.getYRot();
 		Vec3 eyePos = player.getEyePosition();
 
-		float f2 = Mth.cos(-yRot * ((float)Math.PI / 180F) - (float)Math.PI);
-		float f3 = Mth.sin(-yRot * ((float)Math.PI / 180F) - (float)Math.PI);
-		float f4 = -Mth.cos(-xRot * ((float)Math.PI / 180F));
-		float f5 = Mth.sin(-xRot * ((float)Math.PI / 180F));
+		float f2 = Mth.cos(-yRot * ((float) Math.PI / 180F) - (float) Math.PI);
+		float f3 = Mth.sin(-yRot * ((float) Math.PI / 180F) - (float) Math.PI);
+		float f4 = -Mth.cos(-xRot * ((float) Math.PI / 180F));
+		float f5 = Mth.sin(-xRot * ((float) Math.PI / 180F));
 		float f6 = f3 * f4;
 		float f7 = f2 * f4;
 
-		Vec3 lookVec = new Vec3(f6, f5, f7);
+		Vec3 lookVec = new Vec3(f6, f5, f7).normalize();
 		Vec3 endPos = eyePos.add(lookVec.scale(range));
+
+		Collection<CollisionZone> zones = CollisionZones.all();
+		ResourceKey<Level> levelDim = level.dimension();
+
+		List<CollisionZone> solidBoxes = null;
+
+		if (!zones.isEmpty()) {
+			for (CollisionZone zone : zones)
+			{
+				if (!zone.dimension().equals(levelDim) || !zone.rayTraces() || zone.affectCollision())
+					continue;
+
+				if (zone.solid())
+				{
+					if (solidBoxes == null)
+						solidBoxes = new ArrayList<>();
+
+					solidBoxes.add(zone);
+				}
+			}
+		}
 
 		ClipContext context = new ClipContext(eyePos, endPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, player)
 		{
 			@Override
-			public VoxelShape getBlockShape(BlockState state, BlockGetter level, BlockPos pos)
+			public VoxelShape getBlockShape(BlockState state, BlockGetter blockGetter, BlockPos pos)
 			{
-				if(state.is(TagInit.Blocks.SHOOT_THROUGH))
+				if (state.is(TagInit.Blocks.SHOOT_THROUGH))
 					return Shapes.empty();
 
-				return super.getBlockShape(state, level, pos);
+				return super.getBlockShape(state, blockGetter, pos);
 			}
 		};
 
-		return level.clip(context);
+		BlockHitResult blockHit = level.clip(context);
+		Vec3 effectiveEnd = blockHit.getType() == HitResult.Type.MISS ? endPos : blockHit.getLocation();
+		double bestDistSqr = eyePos.distanceToSqr(effectiveEnd);
+
+		if (solidBoxes != null)
+		{
+			Vec3 closestZoneHit = null;
+			for(CollisionZone box : solidBoxes)
+			{
+				Optional<Vec3> hit = box.box().clip(eyePos, effectiveEnd);
+				if(hit.isPresent())
+				{
+					Vec3 hitPos = hit.get();
+					double distSqr = eyePos.distanceToSqr(hitPos);
+					if(distSqr < bestDistSqr)
+					{
+						bestDistSqr = distSqr;
+						closestZoneHit = hitPos;
+						if(box.rayHitTrigger() != null)
+							box.rayHitTrigger().accept(player, box);
+					}
+				}
+			}
+
+			if (closestZoneHit != null)
+			{
+				Direction hitFace = Direction.getNearest(-lookVec.x, -lookVec.y, -lookVec.z);
+				BlockPos hitBlockPos = BlockPos.containing(closestZoneHit);
+				return new BlockHitResult(closestZoneHit, hitFace, hitBlockPos, false);
+			}
+		}
+
+		return blockHit;
 	}
 
 	public boolean isLookingAtMoon(Player player, Level level)

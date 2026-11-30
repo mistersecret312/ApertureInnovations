@@ -1,6 +1,7 @@
 package net.mistersecret312.aperture_innovations.events;
 
 import com.mojang.datafixers.util.Pair;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
@@ -9,6 +10,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -30,6 +33,8 @@ import net.mistersecret312.aperture_innovations.capabilities.ApertureCapability;
 import net.mistersecret312.aperture_innovations.capabilities.ApertureEnergy;
 import net.mistersecret312.aperture_innovations.capabilities.HoldEntityCapability;
 import net.mistersecret312.aperture_innovations.config.LongFallBootsConfig;
+import net.mistersecret312.aperture_innovations.data.collision_zone.moving.MovingZone;
+import net.mistersecret312.aperture_innovations.data.collision_zone.moving.MovingZones;
 import net.mistersecret312.aperture_innovations.init.*;
 import net.mistersecret312.aperture_innovations.items.LongFallBootsItem;
 import net.mistersecret312.aperture_innovations.items.PortalGunItem;
@@ -39,7 +44,6 @@ import net.mistersecret312.aperture_innovations.data.portal.PortalLink;
 import net.mistersecret312.aperture_innovations.data.PortalLinkData;
 import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZone;
 import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZones;
-import net.mistersecret312.aperture_innovations.data.collision_zone.OscillatingZoneExample;
 import net.mistersecret312.aperture_innovations.utilities.PortalUtilities;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -61,15 +65,14 @@ import java.util.*;
 @EventBusSubscriber(modid = ApertureInnovations.MODID, bus = EventBusSubscriber.Bus.GAME)
 public class CommonEvents
 {
-	public static OscillatingZoneExample example = new OscillatingZoneExample(new AABB(BlockPos.ZERO).inflate(2));
 
 	@SubscribeEvent
 	public static void levelTick(LevelTickEvent.Pre event)
 	{
 		Level level = event.getLevel();
 
-		List<CollisionZone> zones = CollisionZones.all();
-		example.tick();
+		MovingZones.tickAll();
+
 		if(level instanceof ServerLevel)
 		{
 			PortalLinkData data = PortalLinkData.get(level);
@@ -122,23 +125,33 @@ public class CommonEvents
 	public static void onLevelTickPost(LevelTickEvent.Post event)
 	{
 		Level level = event.getLevel();
-		List<CollisionZone> zones = CollisionZones.all();
-		if (zones.isEmpty())
+		Collection<MovingZone> zones = MovingZones.all();
+		if(zones.isEmpty())
 			return;
 
-		for(CollisionZone zone : zones)
+		boolean clientSide = level.isClientSide();
+		for(MovingZone zone : zones)
 		{
-			if(!zone.affectCollision() || !zone.solid())
+			if (!zone.zone().affectCollision() || !zone.zone().solid())
 				continue;
 
-			AABB prev = zone.prevBox();
-			AABB curr = zone.box();
+			AABB prev = zone.zone().prevBox();
+			AABB curr = zone.zone().box();
+
+			double dx = curr.minX - prev.minX;
 			double dy = curr.maxY - prev.maxY;
-			if(dy <= 0)
+			double dz = curr.minZ - prev.minZ;
+
+			if (Math.abs(dx) <= 0 && Math.abs(dy) <= 0 && Math.abs(dz) <= 0)
 				continue;
 
-			AABB riderQuery = new AABB(Math.min(prev.minX, curr.minX), prev.maxY - 0.15, Math.min(prev.minZ, curr.minZ),
-					Math.max(prev.maxX, curr.maxX), curr.maxY + 0.05, Math.max(prev.maxZ, curr.maxZ));
+			double minX = Math.min(prev.minX, curr.minX);
+			double minZ = Math.min(prev.minZ, curr.minZ);
+			double maxX = Math.max(prev.maxX, curr.maxX);
+			double maxZ = Math.max(prev.maxZ, curr.maxZ);
+
+			AABB riderQuery = new AABB(minX-0.05, Math.min(prev.maxY, curr.maxY), minZ-0.05,
+					maxX + 0.05, Math.max(prev.maxY, curr.maxY) + 0.15, maxZ+0.05);
 
 			List<Entity> candidates = level.getEntities(null, riderQuery);
 			for(Entity entity : candidates)
@@ -146,19 +159,35 @@ public class CommonEvents
 				if(entity.noPhysics)
 					continue;
 
+				boolean isLocalPlayer = entity instanceof LocalPlayer;
+				if(clientSide != isLocalPlayer)
+					continue;
+
 				AABB eBox = entity.getBoundingBox();
-				boolean riding = eBox.minY >= prev.maxY - 0.15 && eBox.minY <= curr.maxY + 0.05 && eBox.maxY > prev.maxY;
+				boolean horizontallyOver = eBox.maxX > minX - 0.10 && eBox.minX < maxX + 0.10 && eBox.maxZ > minZ - 0.10 && eBox.minZ < maxZ + 0.10;
+				if(!horizontallyOver)
+					continue;
 
-				if(riding)
+				boolean onTop = dy > 0.0 ? (eBox.minY >= prev.maxY - 0.15 && eBox.minY <= curr.maxY + 0.08 && eBox.maxY > prev.maxY) : (Math.abs(
+						eBox.minY - prev.maxY) <= 0.15);
+				if(!onTop)
+					continue;
+
+				double moveY = dy > 0.0 ? (curr.maxY - eBox.minY) : Math.max(dy, curr.maxY - eBox.minY);
+
+				entity.move(MoverType.PISTON, new Vec3(4*dx, moveY, 4*dz));
+				entity.setOnGround(true);
+				entity.fallDistance = 0.0f;
+
+				Vec3 vel = entity.getDeltaMovement();
+				if(dy > 0.0)
 				{
-					double targetY = curr.maxY + (entity.getY() - eBox.minY);
-					entity.setPos(entity.getX(), targetY, entity.getZ());
-					entity.setOnGround(true);
-					entity.fallDistance = 0.0f;
-
-					Vec3 vel = entity.getDeltaMovement();
-					if(vel.y < 0.0)
-						entity.setDeltaMovement(vel.x, 0.0, vel.z);
+					double liftVel = entity instanceof ItemEntity ? (dy / 0.98) + 0.04 : dy;
+					entity.setDeltaMovement(vel.x, Math.max(vel.y, liftVel), vel.z);
+				}
+				else if(vel.y < 0.0)
+				{
+					entity.setDeltaMovement(vel.x, vel.y, vel.z);
 				}
 			}
 		}

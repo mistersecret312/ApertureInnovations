@@ -19,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -92,15 +93,16 @@ public interface CollisionMixin
 			}
 		}
 
-		List<CollisionZone> zones = CollisionZones.all();
+		Collection<CollisionZone> zones = CollisionZones.all();
 		if (!zones.isEmpty())
 		{
 			List<VoxelShape> addedShapes = null;
 			List<AABB> removedBoxes = null;
 
-			for (int i = 0, n = zones.size(); i < n; i++)
+			for(CollisionZone zone : zones)
 			{
-				CollisionZone zone = zones.get(i);
+				if(entity == null || !zone.dimension().equals(entity.level().dimension()))
+					continue;
 				if (!zone.affectCollision() || !zone.box().intersects(collisionBox))
 					continue;
 
@@ -130,11 +132,10 @@ public interface CollisionMixin
 							return false;
 
 						AABB bounds = shape.bounds();
-						for (int i = 0, n = removals.size(); i < n; i++)
-						{
-							if (bounds.intersects(removals.get(i)))
+						for(AABB removal : removals)
+							if(bounds.intersects(removal))
 								return true;
-						}
+
 						return false;
 					})) modified = true;
 				}

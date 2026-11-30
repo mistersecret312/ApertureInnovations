@@ -18,6 +18,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -91,14 +92,13 @@ public class LocalPlayerMixin
 			}
 		}
 
-		List<CollisionZone> zones = CollisionZones.all();
+		Collection<CollisionZone> zones = CollisionZones.all();
 		if (!zones.isEmpty())
 		{
 			AABB posBox = new AABB(pos);
-			for (int i = 0, n = zones.size(); i < n; i++)
+			for(CollisionZone zone : zones)
 			{
-				CollisionZone zone = zones.get(i);
-				if(!zone.affectCollision())
+				if(level == null || !zone.dimension().equals(level.dimension()) || !zone.affectCollision())
 					continue;
 
 				AABB zBox = zone.box();
@@ -107,6 +107,7 @@ public class LocalPlayerMixin
 					cir.setReturnValue(zone.suffocates());
 					return;
 				}
+
 			}
 		}
 	}

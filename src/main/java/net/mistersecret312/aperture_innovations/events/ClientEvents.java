@@ -47,6 +47,7 @@ import net.neoforged.neoforge.client.event.*;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.*;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -145,11 +146,12 @@ public class ClientEvents
 
 	public static void renderCollisionBoxes(float partialTick, Vec3 camPos, PoseStack poseStack)
 	{
-		List<CollisionZone> zones = CollisionZones.all();
+		Collection<CollisionZone> zones = CollisionZones.all();
 		if (zones.isEmpty())
 			return;
 
 		MultiBufferSource.BufferSource buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+		Level level = Minecraft.getInstance().level;
 		VertexConsumer lineConsumer = buffers.getBuffer(RenderType.lines());
 
 		poseStack.pushPose();
@@ -157,6 +159,9 @@ public class ClientEvents
 
 		for(CollisionZone zone : zones)
 		{
+			if(level == null || !zone.dimension().equals(level.dimension()))
+				continue;
+
 			AABB lerped = zone.lerpedBox(partialTick);
 
 			float r, g, b;

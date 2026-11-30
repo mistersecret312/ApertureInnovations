@@ -24,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,6 +38,9 @@ public abstract class EntityMixin
 	@Shadow public abstract AABB getBoundingBox();
 
 	@Shadow private Level level;
+
+	@Shadow public abstract Level level();
+
 	@Unique
 	public boolean isHandlingPortalMove = false;
 
@@ -63,16 +67,15 @@ public abstract class EntityMixin
 			return;
 
 
-		List<CollisionZone> zones = CollisionZones.all();
+		Collection<CollisionZone> zones = CollisionZones.all();
 		if (!zones.isEmpty())
 		{
-			for (int i = 0, n = zones.size(); i < n; i++)
+			for(CollisionZone zone : zones)
 			{
-				CollisionZone zone = zones.get(i);
-				if(!zone.affectCollision())
+				if(!zone.dimension().equals(entity.level().dimension()) || !zone.affectCollision())
 					continue;
 
-				if (zone.box().intersects(entityBox))
+				if(zone.box().intersects(entityBox))
 				{
 					cir.setReturnValue(zone.suffocates());
 					return;
@@ -87,7 +90,7 @@ public abstract class EntityMixin
 		if (this.level == null || this.level.isClientSide())
 			return;
 
-		List<CollisionZone> zones = CollisionZones.all();
+		Collection<CollisionZone> zones = CollisionZones.all();
 		if (zones.isEmpty())
 			return;
 
@@ -99,6 +102,9 @@ public abstract class EntityMixin
 		Entity self = (Entity) (Object) this;
 		for(CollisionZone zone : zones)
 		{
+			if(!zone.dimension().equals(level().dimension()))
+				continue;
+
 			if(zone.trigger() != null && sweptBox.intersects(zone.box()))
 				zone.trigger().accept(self, zone);
 		}
@@ -111,14 +117,14 @@ public abstract class EntityMixin
 		if (self.noPhysics)
 			return;
 
-		List<CollisionZone> zones = CollisionZones.all();
+		Collection<CollisionZone> zones = CollisionZones.all();
 		if (zones.isEmpty())
 			return;
 
 		AABB box = self.getBoundingBox();
 		for(CollisionZone zone : zones)
 		{
-			if(!zone.affectCollision() || !zone.solid())
+			if(!zone.dimension().equals(level().dimension()) || !zone.affectCollision() || !zone.solid())
 				continue;
 
 			if(zone.box().intersects(box))
