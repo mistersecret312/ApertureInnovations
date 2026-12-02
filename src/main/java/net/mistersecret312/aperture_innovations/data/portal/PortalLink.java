@@ -1,31 +1,21 @@
 package net.mistersecret312.aperture_innovations.data.portal;
 
 import com.mojang.datafixers.util.Pair;
-import dev.ryanhcode.sable.companion.SableCompanion;
-import dev.ryanhcode.sable.companion.SubLevelAccess;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
-import net.minecraft.world.entity.animal.Chicken;
-import net.minecraft.world.entity.animal.FlyingAnimal;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -35,21 +25,14 @@ import net.mistersecret312.aperture_innovations.capabilities.ApertureCapability;
 import net.mistersecret312.aperture_innovations.config.PortalGunConfig;
 import net.mistersecret312.aperture_innovations.data.PortalLinkData;
 import net.mistersecret312.aperture_innovations.datapack.PortalGunVariant;
-import net.mistersecret312.aperture_innovations.init.AdvancementInit;
 import net.mistersecret312.aperture_innovations.init.StatisticsInit;
 import net.mistersecret312.aperture_innovations.init.TagInit;
-import net.mistersecret312.aperture_innovations.neo_events.PortalTravelEvent;
-import net.mistersecret312.aperture_innovations.network.ClientboundEntityPortalLerpPacket;
 import net.mistersecret312.aperture_innovations.network.ClientboundPortalSoundsPacket;
-import net.mistersecret312.aperture_innovations.network.ClientboundPortalTransitPacket;
 import net.mistersecret312.aperture_innovations.network.ClientboundTeleportMomentumPacket;
 import net.mistersecret312.aperture_innovations.utilities.CoordUtil;
+import net.mistersecret312.aperture_innovations.utilities.LaunchUtil;
 import net.mistersecret312.aperture_innovations.utilities.PortalUtilities;
-import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.network.PacketDistributor;
-import org.joml.Quaternionf;
-import org.joml.Quaternionfc;
-import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -431,214 +414,6 @@ public class PortalLink
 		return false;
 	}
 
-	public boolean teleportLogic(Entity entity, ApertureCapability aperture,
-								 PortalLink link, Level level, boolean isPrimary)
-	{
-		UUID linkID = link.linkID;
-		if (level.isClientSide())
-			return false;
-
-		if (link == null || !link.isOpen())
-			return false;
-
-		Portal portal = isPrimary ? link.getPrimaryPortal() : link.getSecondaryPortal();
-		Portal otherPortal = isPrimary ? link.getSecondaryPortal() : link.getPrimaryPortal();
-
-		Vec3 portalPosition = portal.getPosition();
-		SubLevelAccess portalAccess = null;
-		if (!portal.isMoonshot())
-		{
-			portalAccess = SableCompanion.INSTANCE.getContaining(level, portalPosition);
-			//noinspection UnstableApiUsage
-			portalPosition = SableCompanion.INSTANCE.projectOutOfSubLevel(level, portalPosition);
-		}
-
-		Vec3 otherPortalPosition = new Vec3(0, 0, 0);
-		SubLevelAccess otherPortalAccess = null;
-		if (!otherPortal.isMoonshot())
-		{
-			otherPortalPosition = otherPortal.getPosition();
-			otherPortalAccess = SableCompanion.INSTANCE.getContaining(level, otherPortalPosition);
-			//noinspection UnstableApiUsage
-			otherPortalPosition = SableCompanion.INSTANCE.projectOutOfSubLevel(level, otherPortalPosition);
-		}
-
-		Vec3 currentPos = new Vec3(entity.xo, entity.yo + entity.getBbHeight() / 2.0, entity.zo);
-		Vec3 nextPos = entity.position().add(0, entity.getBbHeight() / 2.0, 0);
-
-		Direction direction = PortalUtilities.getPortalDirection(level, linkID, isPrimary);
-		Vector3f normal = direction.step();
-		Vec3 normalVec = new Vec3(normal.x(), normal.y(), normal.z());
-
-		double intersectionFraction = getPlaneIntersectionFraction(currentPos, nextPos, portalPosition, normalVec);
-		if (intersectionFraction < 0.0)
-			return false;
-
-		Vec3 exactIntersectionPoint = currentPos.lerp(nextPos, intersectionFraction);
-		AABB teleportBox = PortalUtilities.getPortalTeleportBox(portalPosition, portal.getXRotation(), portal.getYRotation());
-
-		if (!teleportBox.inflate(0.05).contains(exactIntersectionPoint))
-			return false;
-
-		boolean movingToward = entity.getDeltaMovement().dot(normalVec) <= 0.05;
-		if (!movingToward)
-			return false;
-
-		double xSpeed = entity.position().x() - entity.xOld;
-		double ySpeed = entity.position().y() - entity.yOld;
-		double zSpeed = entity.position().z() - entity.zOld;
-
-		entity.resetFallDistance();
-
-		ServerLevel targetLevel;
-		if (otherPortal.isMoonshot()) targetLevel = (ServerLevel) level;
-		else targetLevel = level.getServer().getLevel(otherPortal.getDimension());
-		if (targetLevel == null)
-			return false;
-
-		boolean smallEntity = entity.getBoundingBox().getYsize() < 1.5f;
-		double verticalOffset = smallEntity ? -entity.getBoundingBox().getYsize() :
-										otherPortal.isOnCeiling() ? -entity.getBoundingBox().getYsize() / 2 : entity.getBoundingBox().getYsize();
-		verticalOffset = Math.min(entity.getBoundingBox().getYsize() * 0.95f, verticalOffset);
-		Vec3 relativePosition = new Vec3(otherPortal.isOnWall() ? -0.15 : portal.isOnWall() ? 0 : verticalOffset,
-				otherPortal.isOnWall() ? -entity.getBoundingBox().getYsize() / 2 : 0, 0);
-
-		if (otherPortalAccess != null)
-			relativePosition = relativePosition.add(-0.75, 0, 0);
-
-		Vec3 relativeMomentum;
-		if (direction.getAxis().isHorizontal())
-			relativeMomentum = CoordUtil.toPortalCoords(portal, new Vec3(xSpeed, 0, zSpeed));
-		else relativeMomentum = CoordUtil.toPortalCoords(portal, new Vec3(0, entity.getDeltaMovement().y(), 0));
-
-		Vec3 lookAngle = entity.getLookAngle();
-		if (portalAccess != null)
-		{
-			Vec3 momentum = new Vec3(xSpeed, 0, zSpeed);
-			momentum = portalAccess.logicalPose().transformNormalInverse(momentum);
-
-			relativeMomentum = CoordUtil.toPortalCoords(portal, momentum);
-			lookAngle = portalAccess.logicalPose().transformNormalInverse(lookAngle);
-		}
-		Vec3 relativeLookAngle = CoordUtil.toPortalCoords(portal, lookAngle);
-
-		Vec3 destinationPosition;
-		Vec3 destinationMomentum;
-		Vec3 destinationLookAngle;
-		if (!otherPortal.isMoonshot())
-		{
-			destinationPosition = CoordUtil.fromPortalCoords(otherPortal, relativePosition, true);
-			if (entity instanceof Player)
-				destinationPosition = destinationPosition.add(otherPortal.getPosition());
-			else destinationPosition = destinationPosition.add(otherPortalPosition);
-
-			destinationMomentum = CoordUtil.fromPortalCoords(otherPortal, relativeMomentum, true);
-			destinationLookAngle = CoordUtil.fromPortalCoords(otherPortal, relativeLookAngle, true);
-		}
-		else
-		{
-			destinationPosition = portalPosition.add(0, 1000, 0);
-			destinationMomentum = new Vec3(0, 0, 0);
-			destinationLookAngle = entity.getLookAngle();
-		}
-
-		if (otherPortalAccess != null)
-		{
-			destinationMomentum = otherPortalAccess.logicalPose().transformNormal(destinationMomentum);
-			destinationLookAngle = otherPortalAccess.logicalPose().transformNormal(destinationLookAngle);
-		}
-
-		PortalTravelEvent.Pre event = NeoForge.EVENT_BUS.post(new PortalTravelEvent.Pre(link, portal, isPrimary, level,
-				targetLevel, currentPos, destinationPosition, otherPortal.isMoonshot()));
-
-		targetLevel = (ServerLevel) event.getTargetLevel();
-		destinationPosition = event.getTargetPos();
-
-		if (event.isCanceled())
-			return false;
-
-		PacketDistributor.sendToPlayersTrackingChunk((ServerLevel) level,
-				new ChunkPos(BlockPos.containing(portalPosition)),
-				new ClientboundPortalSoundsPacket.EnterPortal(link.linkID, isPrimary));
-
-		entity.hasImpulse = false;
-		entity.setOldPosAndRot();
-
-		PacketDistributor.sendToPlayersTrackingChunk(targetLevel,
-				new ChunkPos(BlockPos.containing(destinationPosition)),
-				new ClientboundPortalSoundsPacket.EnterPortal(link.linkID, !isPrimary));
-
-		if (entity instanceof ServerPlayer player)
-		{
-			player.awardStat(StatisticsInit.TIMES_USED_PORTALS.get(), 1);
-			player.teleportTo(targetLevel, destinationPosition.x(), destinationPosition.y(), destinationPosition.z(),
-					Set.of(), CoordUtil.CoordinateSystems.lookAngleY(destinationLookAngle), entity.getXRot());
-			player.setDeltaMovement(destinationMomentum);
-
-			aperture.setPortal(Pair.of(linkID, isPrimary));
-			aperture.updateDistance();
-			AdvancementInit.PORTAL_TRAVEL.get().trigger(player, portal.getDimension().location(),
-					targetLevel.dimension().location(), portalPosition.distanceToSqr(destinationPosition),
-					aperture.verticalDistance, aperture.horizontalDistance, otherPortal.isMoonshot());
-		}
-		else
-		{
-			entity.teleportTo(targetLevel, destinationPosition.x(), destinationPosition.y(), destinationPosition.z(),
-					Set.of(), CoordUtil.CoordinateSystems.lookAngleY(destinationLookAngle), entity.getXRot());
-			entity.setDeltaMovement(destinationMomentum);
-
-			PacketDistributor.sendToPlayersTrackingEntity(entity,
-					new ClientboundEntityPortalLerpPacket(entity.getId(), destinationPosition.toVector3f(),
-							entity.getDeltaMovement().toVector3f(),
-							entity.getXRot(),
-							CoordUtil.CoordinateSystems.lookAngleY(destinationLookAngle)));
-		}
-
-		NeoForge.EVENT_BUS.post(new PortalTravelEvent.Post(link, portal, isPrimary, level,
-				targetLevel, currentPos, destinationPosition, otherPortal.isMoonshot()));
-
-		return true;
-	}
-
-	public boolean portalIntersects(Entity entity, Vec3 movement, boolean isPrimary)
-	{
-		Portal portal = isPrimary ? primaryPortal : secondaryPortal;
-		if (portal == null || !portal.isInWorld()) return false;
-
-		Vec3 portalPos = portal.getPosition();
-		if (entity.position().distanceToSqr(portalPos) > 64.0D)
-			return false;
-
-		Direction direction = portal.getDirection();
-		Vector3f normal = direction.step();
-		Vec3 normalVec = new Vec3(normal.x(), normal.y(), normal.z());
-
-		Vec3 currentPos = new Vec3(entity.xo, entity.yo + entity.getBbHeight() / 2.0, entity.zo);
-		Vec3 nextPos = currentPos.add(movement);
-
-		double currentDot = currentPos.subtract(portalPos).dot(normalVec);
-		double nextDot = nextPos.subtract(portalPos).dot(normalVec);
-
-		boolean crossedPlane = (currentDot >= 0 && nextDot < 0) || (currentDot <= 0 && nextDot > 0);
-		boolean movingToward = entity.getDeltaMovement().dot(normalVec) <= 0.05;
-
-		return crossedPlane && movingToward;
-	}
-
-	public double getPlaneIntersectionFraction(Vec3 startPos, Vec3 endPos, Vec3 portalPos, Vec3 normalVec)
-	{
-		Vec3 direction = endPos.subtract(startPos);
-		double denominator = direction.dot(normalVec);
-
-		if (Math.abs(denominator) < 1.0E-5)
-			return -1.0;
-
-		double numerator = portalPos.subtract(startPos).dot(normalVec);
-		double t = numerator / denominator;
-
-		return (t >= 0.0 && t <= 1.0) ? t : -1.0;
-	}
-
 	public double getPortalIntersectionFraction(Entity entity, ApertureCapability aperture, Vec3 movement, boolean isPrimary)
 	{
 		Portal portal = isPrimary ? primaryPortal : secondaryPortal;
@@ -686,7 +461,7 @@ public class PortalLink
 		return -1.0;
 	}
 
-	public boolean executeSubTickTeleport(Entity entity, ServerLevel level, boolean isPrimary, double intersectionT, Vec3 movement, MoverType moverType)
+	public boolean executeSubTickTeleport(Entity entity, ServerLevel level, boolean isPrimary, double intersectionT, Vec3 movement, Vec3 entryVelocity, MoverType moverType)
 	{
 		Portal portal = isPrimary ? primaryPortal : secondaryPortal;
 		Portal otherPortal = isPrimary ? secondaryPortal : primaryPortal;
@@ -702,8 +477,11 @@ public class PortalLink
 		if (targetLevel == null)
 			return false;
 
+		double entityRadius = Math.max(entity.getBbWidth(), entity.getBbHeight()) * 0.5;
+		double outwardPush = Math.min(0.25, Math.max(0.06, entityRadius * 0.25));
+
 		Vec3 relativePosition = CoordUtil.toPortalCoords(portal, entityCenter.subtract(portalPosition));
-		relativePosition = relativePosition.add(0, 0, 0);
+		relativePosition = relativePosition.add(-outwardPush, 0, 0);
 
 		Vec3 currentVelocity = entity.getDeltaMovement();
 		Vec3 relativeVelocity = CoordUtil.toPortalCoords(portal, currentVelocity);
@@ -711,56 +489,54 @@ public class PortalLink
 		Vec3 relativeLookAngle = CoordUtil.toPortalCoords(portal, lookAngle);
 
 		Vec3 destinationVelocity = CoordUtil.fromPortalCoords(otherPortal, relativeVelocity, true);
+		if (portal.getDirection() == Direction.UP && entryVelocity.y() < 0 && destinationVelocity.y() > 0)
+		{
+			double launchSpeed = LaunchUtil.launchSpeed(entity, intersectionT * -movement.y(), -entryVelocity.y(),
+					entity instanceof ServerPlayer ? 1 : 1 - intersectionT);
+			if (!Double.isNaN(launchSpeed))
+				destinationVelocity = new Vec3(destinationVelocity.x(), launchSpeed, destinationVelocity.z());
+		}
+
 		Vec3 destinationLookAngle = CoordUtil.fromPortalCoords(otherPortal, relativeLookAngle, true);
 		Vec3 destinationPosition = CoordUtil.fromPortalCoords(otherPortal, relativePosition, true)
 											.add(otherPortalPosition);
 		destinationPosition = destinationPosition.subtract(0, entityHeight / 2.0, 0);
 
+		if (otherPortal.getDirection().getAxis().isHorizontal())
+		{
+			double minFeetY = otherPortalPosition.y() - 1.0 + 0.05;
+			if (destinationPosition.y() < minFeetY)
+				destinationPosition = new Vec3(destinationPosition.x(), minFeetY, destinationPosition.z());
+		}
+
+		entity.setOnGround(false);
 		entity.hasImpulse = false;
 		entity.setOldPosAndRot();
 
+		if (entity.getBbWidth() < 0.4)
+		{
+			Vec3 exitNormal = Vec3.atLowerCornerOf(otherPortal.getDirection().getNormal());
+			double normalSpeed = destinationVelocity.dot(exitNormal);
+			if (normalSpeed < 0.08)
+				destinationVelocity = destinationVelocity.add(exitNormal.scale(0.08 - normalSpeed));
+		}
+
 		if (entity instanceof ServerPlayer player)
 		{
-			System.out.println("Pre-TP portal relative: " + relativePosition);
-			System.out.println("Pre-TP position: " + entityCenter);
-			System.out.println("Pre-TP speed: " + entity.getDeltaMovement());
-
 			player.awardStat(StatisticsInit.TIMES_USED_PORTALS.get(), 1);
 			player.teleportTo(targetLevel, destinationPosition.x(), destinationPosition.y(), destinationPosition.z(),
 					Set.of(), CoordUtil.CoordinateSystems.lookAngleY(destinationLookAngle), entity.getXRot());
 			player.setDeltaMovement(destinationVelocity);
 			player.connection.send(new ClientboundSetEntityMotionPacket(player));
-
-			entityCenter = entity.getBoundingBox().getCenter();
-			System.out.println("Post-TP portal relative: " + CoordUtil.toPortalCoords(otherPortal, entityCenter.subtract(otherPortalPosition)));
-			System.out.println("Post-TP position: " + entityCenter);
-			System.out.println("Post-TP speed: " + entity.getDeltaMovement());
 		}
 		else
 		{
-			System.out.println("Pre-TP position: " + entity.position());
-			System.out.println("Pre-TP speed: " + entity.getDeltaMovement());
-
 			entity.teleportTo(targetLevel, destinationPosition.x(), destinationPosition.y(), destinationPosition.z(),
 					Set.of(), CoordUtil.CoordinateSystems.lookAngleY(destinationLookAngle), entity.getXRot());
 			entity.setDeltaMovement(destinationVelocity);
-
-			System.out.println("Post-TP position: " + entity.position());
-			System.out.println("Post-TP speed: " + entity.getDeltaMovement());
-
-
-			PacketDistributor.sendToPlayersTrackingEntity(entity,
-					new ClientboundEntityPortalLerpPacket(entity.getId(), destinationPosition.toVector3f(),
-							destinationVelocity.toVector3f(),
-							entity.getXRot(),
-							CoordUtil.CoordinateSystems.lookAngleY(destinationLookAngle)));
 		}
 
 		return true;
-	}
-
-	private double firstLengthSqr(Vec3 vec) {
-		return vec.x * vec.x + vec.y * vec.y + vec.z * vec.z;
 	}
 
 	public static PortalLink load(CompoundTag tag)

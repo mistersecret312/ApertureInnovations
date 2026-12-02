@@ -47,7 +47,10 @@ public class BlockInit
             () -> new PedestalButtonBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.WHITE_CONCRETE)));
     public static final DeferredBlock<Block> LARGE_BUTTON = BLOCKS.register("large_button",
             () -> new LargeButtonBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.WHITE_CONCRETE)));
-
+    public static final DeferredBlock<Block> HARD_LIGHT_BRIDGE_EMITTER = registerBlock("hard_light_bridge_emitter",
+            () -> new HardLightBridgeEmitterBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.WHITE_CONCRETE)));
+    public static final DeferredBlock<Block> FIZZLER_EMITTER = registerBlock("fizzler_emitter",
+            () -> new FizzlerEmitterBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.WHITE_CONCRETE)));
 
     public static final DeferredBlock<Block> DUMMY_BLOCK = BLOCKS.register("dummy_block",
             () -> new DummyBlock(BlockBehaviour.Properties.of().noLootTable()));

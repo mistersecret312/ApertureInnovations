@@ -34,6 +34,14 @@ public class BlockEntityInit
 			BLOCK_ENTITIES.register("large_button",
 					() -> BlockEntityType.Builder.of(LargeButtonBlockEntity::new, BlockInit.LARGE_BUTTON.get()).build(null));
 
+	public static final Supplier<BlockEntityType<HardLightBridgeEmitterBlockEntity>> HARD_LIGHT_BRIDGE_EMITTER =
+			BLOCK_ENTITIES.register("hard_light_bridge_emitter",
+					() -> BlockEntityType.Builder.of(HardLightBridgeEmitterBlockEntity::new, BlockInit.HARD_LIGHT_BRIDGE_EMITTER.get()).build(null));
+
+	public static final Supplier<BlockEntityType<FizzlerEmitterBlockEntity>> FIZZLER_EMITTER =
+			BLOCK_ENTITIES.register("fizzler_emitter",
+					() -> BlockEntityType.Builder.of(FizzlerEmitterBlockEntity::new, BlockInit.FIZZLER_EMITTER.get()).build(null));
+
 
 	public static final Supplier<BlockEntityType<DummyBlockEntity>> DUMMY =
 			BLOCK_ENTITIES.register("dummy",

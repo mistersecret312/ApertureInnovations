@@ -49,6 +49,11 @@ public record CollisionZone(UUID id, ResourceKey<Level> dimension, AABB prevBox,
         return new CollisionZone(id, dimension, prevBox, box, solid, suffocates, affectCollision, rayTraces, trigger, rayHitTrigger);
     }
 
+    public CollisionZone rayTraces(boolean rayTraces)
+    {
+        return new CollisionZone(id, dimension, prevBox, box, solid, suffocates, affectCollision, rayTraces, trigger, rayHitTrigger);
+    }
+
     public CollisionZone withTrigger(BiConsumer<Entity, CollisionZone> trigger)
     {
         return new CollisionZone(id, dimension, prevBox, box, solid, suffocates, affectCollision, rayTraces, trigger, rayHitTrigger);

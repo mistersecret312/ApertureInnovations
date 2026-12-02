@@ -61,44 +61,6 @@ public final class CollisionZones {
 
     public static Collection<CollisionZone> all()
     {
-        if(ZONES.isEmpty())
-        {
-            CollisionZone zone = new CollisionZone(UUID.randomUUID(), Level.OVERWORLD, new AABB(BlockPos.ZERO).inflate(1, 1, 0),
-                    true, false, false, true,
-                    (entity, triggerZone) ->
-                        {
-                            if(entity instanceof IFizzle fizzle)
-                            {
-                                if(fizzle.getFizzlingTick() == -1)
-                                    fizzle.fizzle();
-                            }
-                            else if(entity instanceof Player player)
-                            {
-                                for(ItemStack stack : player.getInventory().items)
-                                {
-                                    Item item = stack.getItem();
-                                    if(item instanceof PortalGunItem gunItem)
-                                    {
-                                        UUID uuid = gunItem.getUUID(stack, false);
-                                        if(uuid != null)
-                                        {
-                                            PortalLink link = PortalLinkData.get(player.level()).getLink(uuid);
-                                            if(link.getPrimaryPortal().isOpen() || link.getSecondaryPortal().isOpen())
-                                            {
-                                                link.reset(player.level());
-                                                gunItem.setLastShotPortal(stack, -1);
-                                                gunItem.triggerAnim(player,
-                                                        GeoItem.getOrAssignId(stack, (ServerLevel) player.level()),
-                                                        "main", "reset");
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                    null);
-            ZONES.put(zone.id(), zone);
-        }
         return ZONES.values();
     }
 

@@ -189,7 +189,7 @@ public class PortalUtilities
 
 			return portal;
 		}
-		return portal;
+		return portal.inflate(0, 0.05, 0);
 	}
 
 	public static List<VoxelShape> calculatePortalVoxels(Level level, Vec3 portalPos, float xRot, float yRot)

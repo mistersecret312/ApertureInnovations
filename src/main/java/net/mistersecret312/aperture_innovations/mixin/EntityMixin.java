@@ -2,6 +2,7 @@ package net.mistersecret312.aperture_innovations.mixin;
 
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.Level;
@@ -14,8 +15,11 @@ import net.mistersecret312.aperture_innovations.data.portal.PortalLink;
 import net.mistersecret312.aperture_innovations.init.AttachmentTypeInit;
 import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZone;
 import net.mistersecret312.aperture_innovations.data.collision_zone.CollisionZones;
+import net.mistersecret312.aperture_innovations.network.ClientboundEntityPortalLerpPacket;
 import net.mistersecret312.aperture_innovations.utilities.CoordUtil;
+import net.mistersecret312.aperture_innovations.utilities.LaunchUtil;
 import net.mistersecret312.aperture_innovations.utilities.PortalUtilities;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -43,6 +47,10 @@ public abstract class EntityMixin
 
 	@Unique
 	public boolean isHandlingPortalMove = false;
+
+	@Unique
+	private Vec3 lastClientMovement = null;
+
 
 	@Inject(method = "isInWall", at = @At("HEAD"), cancellable = true)
 	public void noSuffocation(CallbackInfoReturnable<Boolean> cir)
@@ -141,7 +149,7 @@ public abstract class EntityMixin
 		}
 	}
 
-	@Inject(method = "move", at = @At("HEAD"), cancellable = true, order = 1100)
+	@Inject(method = "move", at = @At("HEAD"), cancellable = true)
 	private void tryingBetteR(MoverType type, Vec3 movement, CallbackInfo ci)
 	{
 		Entity entity = (Entity) (Object) this;
@@ -150,6 +158,9 @@ public abstract class EntityMixin
 
 		if (isHandlingPortalMove)
 			return;
+
+		if (type == MoverType.PLAYER)
+			lastClientMovement = movement;
 
 		ServerLevel serverLevel = (ServerLevel) entity.level();
 		ApertureCapability aperture = entity.getData(AttachmentTypeInit.APERTURE);
@@ -190,6 +201,10 @@ public abstract class EntityMixin
 
 		if (closestLink != null)
 		{
+			Vec3 entryVelocity = movement;
+			if (entity instanceof ServerPlayer && type == MoverType.SELF && lastClientMovement != null)
+				entryVelocity = new Vec3(movement.x(), LaunchUtil.nextStep(entity, lastClientMovement.y()), movement.z());
+
 			isHandlingPortalMove = true;
 			try
 			{
@@ -197,29 +212,17 @@ public abstract class EntityMixin
 				if (firstPartMovement.lengthSqr() > 0)
 					entity.move(type, firstPartMovement);
 
-				if (closestLink.executeSubTickTeleport(entity, serverLevel, isPrimaryPortal, earliestT, movement, type))
+				if (closestLink.executeSubTickTeleport(entity, serverLevel, isPrimaryPortal, earliestT, movement, entryVelocity, type))
 				{
 					double remainingT = 1.0 - earliestT;
 					if (remainingT > 0)
-					{
-						Portal entryPortal = isPrimaryPortal ? closestLink.getPrimaryPortal() : closestLink.getSecondaryPortal();
-						Portal exitPortal = isPrimaryPortal ? closestLink.getSecondaryPortal() : closestLink.getPrimaryPortal();
+						entity.move(type, entity.getDeltaMovement().scale(remainingT));
 
-						Vec3 remainingWorld = movement.scale(remainingT);
-						Vec3 remainingRelative = CoordUtil.toPortalCoords(entryPortal, remainingWorld);
-						Vec3 exitRemainingMovement = CoordUtil.fromPortalCoords(exitPortal, remainingRelative, true);
-
-						entity.move(type, exitRemainingMovement);
-					}
 					ci.cancel();
 				}
 			} finally {
 				isHandlingPortalMove = false;
 			}
 		}
-	}
-
-	private double firstLengthSqr(Vec3 vec) {
-		return vec.x * vec.x + vec.y * vec.y + vec.z * vec.z;
 	}
 }
